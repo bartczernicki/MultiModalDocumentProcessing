@@ -17,6 +17,8 @@ class Program
         string? apiKey = configuration["DocIntelAndContentUnderstandingEndpointAPIKey"];
         string? contentUnderstandingEndpoint = configuration["ContentUnderstandingEndpoint"];
         string? contentUnderstandingApiKey = configuration["ContentUnderstandingAPIKey"];
+        string? decisionModelEndpoint = configuration["DecisionModelEndpoint"];
+        string? decisionModelApiKey = configuration["DecisionModelEndpointAPIKey"];
 
         Console.ForegroundColor = ConsoleColor.Yellow;
         Console.WriteLine("""
