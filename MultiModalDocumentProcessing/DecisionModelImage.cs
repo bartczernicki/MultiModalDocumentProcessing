@@ -12,6 +12,7 @@ internal static class DecisionModelImage
 
     public static byte[] Prepare(byte[] imageBytes) => PrepareWithFrame(imageBytes).Bytes;
 
+    // Normalize model input only; retain the content rectangle for clipping assessments.
     public static PreparedDecisionModelImage PrepareWithFrame(byte[] imageBytes)
     {
         ReadOnlySpan<byte> pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];

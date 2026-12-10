@@ -32,11 +32,13 @@ internal sealed class DecisionModelClient
     public async Task<JsonDocument> AnalyzeImageAsync(byte[] imageBytes, object questions, string state)
     {
         PreparedDecisionModelImage image = DecisionModelImage.PrepareWithFrame(imageBytes);
+        // Identify the source crop edges separately from any white margins added for the API.
         var frame = image.ContentBounds;
         string frameDescription = FormattableString.Invariant($"The source image occupies x={frame.Left:G} through {frame.Right:G} and y={frame.Top:G} through {frame.Bottom:G} in this {image.Width} by {image.Height} pixel image. White transport margins outside these original content bounds are not part of the source image.");
         var body = new
         {
             model = deploymentName,
+            // The reference in state must match the asset key for Foundry to resolve the image.
             state = $"{state} {frameDescription} Visual evidence: {ImageReference}",
             assets = new Dictionary<string, object>
             {

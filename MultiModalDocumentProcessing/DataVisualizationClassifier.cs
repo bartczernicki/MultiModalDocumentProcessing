@@ -103,6 +103,7 @@ internal sealed class DataVisualizationClassifier : IDataVisualizationClassifier
             using JsonDocument document = await client.AnalyzeImageAsync(imageBytes, questions,
                 "Classify the extracted image using the data visualization criteria.");
             double probability = ReadYesProbability(document.RootElement);
+            // Noul supplies P(Yes); an image must exceed the threshold to enter DataVisualizations.
             bool accepted = probability > threshold;
             string probabilityText = probability.ToString("G", CultureInfo.InvariantCulture);
             string thresholdText = threshold.ToString("G", CultureInfo.InvariantCulture);

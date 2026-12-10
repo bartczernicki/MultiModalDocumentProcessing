@@ -109,7 +109,7 @@ internal sealed class PdfCustomCropper
         return new PdfImageCrop(figureRegion.PageNumber, clipped);
     }
 
-    // Add percentages of the current crop size only on the requested edges.
+    // Use crop height for vertical padding and crop width for horizontal padding; clamp to the page.
     public PdfImageCrop ExpandCrop(PdfImageCrop crop, double topPercent, double bottomPercent,
         double leftPercent, double rightPercent)
     {
@@ -128,6 +128,7 @@ internal sealed class PdfCustomCropper
         float bottom = bottomPercent == 0 ? bounds.Bottom
             : (float)Math.Clamp((double)bounds.Y + bounds.Height + bounds.Height * bottomPercent / 100, 0, pageHeight);
 
+        // Preserve exact bounds when page limits block expansion, avoiding false repairs from rounding.
         if (left == bounds.Left && top == bounds.Top && right == bounds.Right && bottom == bounds.Bottom)
         {
             return crop;

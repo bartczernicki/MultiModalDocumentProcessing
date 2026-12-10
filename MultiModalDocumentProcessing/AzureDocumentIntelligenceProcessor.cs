@@ -77,6 +77,7 @@ internal sealed class AzureDocumentIntelligenceProcessor
                     ? null
                     : new MemoryStream(documentBytes, writable: false);
                 PdfCustomCropper? cropper = pdfStream is null ? null : new PdfCustomCropper(pdfStream);
+                // Keep PDF bounds by filename so repairs recover page content rather than pad a PNG.
                 Dictionary<string, PdfImageCrop>? sourceCrops = cropRepair is null
                     ? null : new(StringComparer.Ordinal);
                 int imagesSaved = 0;
@@ -141,6 +142,7 @@ internal sealed class AzureDocumentIntelligenceProcessor
                     }
                 }
 
+                // Run the second pass after every image in this document has been classified.
                 if (cropRepair is not null)
                 {
                     await cropRepair.ProcessAsync(outputDirectory, cropper!, sourceCrops!);
