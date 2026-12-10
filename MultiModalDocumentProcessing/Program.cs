@@ -35,8 +35,9 @@ class Program
         {
             Console.WriteLine();
             Console.WriteLine("1. Azure Document Intelligence");
-            Console.WriteLine("2. Content Understanding (Layout API)");
-            Console.WriteLine("3. Content Understanding (Search API)");
+            Console.WriteLine("2. Azure Document Intelligence (Layout API with custom padding and footnotes)");
+            Console.WriteLine("3. Content Understanding (Layout API)");
+            Console.WriteLine("4. Content Understanding (Layout API with custom padding and footnotes)");
             Console.WriteLine("0. Exit");
             Console.Write("Select an option: ");
 
@@ -48,7 +49,8 @@ class Program
                 case "1":
                 case "2":
                 case "3":
-                    bool useContentUnderstandingSettings = (choice is "2" or "3") &&
+                case "4":
+                    bool useContentUnderstandingSettings = (choice is "3" or "4") &&
                         (contentUnderstandingEndpoint is not null || contentUnderstandingApiKey is not null);
                     string? selectedEndpoint = useContentUnderstandingSettings ? contentUnderstandingEndpoint : endpoint;
                     string? selectedApiKey = useContentUnderstandingSettings ? contentUnderstandingApiKey : apiKey;
@@ -70,17 +72,38 @@ class Program
                     }
 
                     string docsDirectory = Path.Combine(AppContext.BaseDirectory, "Docs");
+                    bool useCustomCropping = choice is "2" or "4";
+                    CustomCropOptions? cropOptions = null;
 
-                    if (choice == "1")
+                    if (useCustomCropping)
+                    {
+                        try
+                        {
+                            IConfigurationRoot cropConfiguration = new ConfigurationBuilder()
+                                .SetBasePath(AppContext.BaseDirectory)
+                                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+                                .Build();
+                            cropOptions = CustomCropOptions.FromConfiguration(cropConfiguration);
+                        }
+                        catch (Exception exception) when (exception is FormatException or InvalidDataException or
+                            IOException or UnauthorizedAccessException)
+                        {
+                            Console.WriteLine($"Could not load CustomCrop settings: {exception.Message}");
+                            break;
+                        }
+                    }
+
+                    if (choice is "1" or "2")
                     {
                         var clientOptions = new DocumentIntelligenceClientOptions(
                             DocumentIntelligenceClientOptions.ServiceVersion.V2024_11_30);
                         var client = new DocumentIntelligenceClient(
                             endpointUri, new AzureKeyCredential(selectedApiKey), clientOptions);
-                        var processor = new AzureDocumentIntelligenceProcessor(client);
+                        var processor = new AzureDocumentIntelligenceProcessor(client, cropOptions);
+                        string outputPrefix = useCustomCropping ? "AzureDocumentIntelligenceLayoutWithCustom" : "AzureDocumentIntelligence";
 
                         await processor.ProcessAsync(docsDirectory,
-                            Path.Combine(AppContext.BaseDirectory, "AzureDocumentIntelligence", "Images"));
+                            Path.Combine(AppContext.BaseDirectory, outputPrefix, "Images"));
                     }
                     else
                     {
@@ -88,10 +111,8 @@ class Program
                             ContentUnderstandingClientOptions.ServiceVersion.V2026_06_01_Preview);
                         var client = new ContentUnderstandingClient(
                             endpointUri, new AzureKeyCredential(selectedApiKey), clientOptions);
-                        bool useSearchAnalyzer = choice == "3";
-                        string analyzerId = useSearchAnalyzer ? "prebuilt-documentSearch" : "prebuilt-layout";
-                        string outputPrefix = useSearchAnalyzer ? "ContentUnderstandingSearch" : "ContentUnderstandingLayout";
-                        var processor = new ContentUnderstandingProcessor(client, analyzerId);
+                        string outputPrefix = useCustomCropping ? "ContentUnderstandingLayoutWithCustom" : "ContentUnderstandingLayout";
+                        var processor = new ContentUnderstandingProcessor(client, "prebuilt-layout", cropOptions);
 
                         await processor.ProcessAsync(docsDirectory,
                             Path.Combine(AppContext.BaseDirectory, outputPrefix, "Images"));

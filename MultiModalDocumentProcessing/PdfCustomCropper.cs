@@ -1,0 +1,153 @@
+using System.Drawing;
+using PDFtoImage;
+
+namespace MultiModalDocumentProcessing;
+
+internal readonly record struct PdfCropRegion(
+    int PageNumber,
+    RectangleF BoundsInInches,
+    bool IsWholePage = false);
+
+internal sealed class PdfCustomCropper
+{
+    private readonly Stream stream;
+    private (double Width, double Height)[]? pageSizes;
+
+    public PdfCustomCropper(Stream stream)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        this.stream = stream;
+    }
+
+    public bool IsUsableRegion(PdfCropRegion region)
+    {
+        if (region.IsWholePage || !HasValidBounds(region.BoundsInInches) ||
+            !TryGetPageSize(region.PageNumber, out double width, out double height))
+        {
+            return false;
+        }
+
+        RectangleF bounds = region.BoundsInInches;
+        return bounds.X * 72d < width && bounds.Y * 72d < height &&
+            ((double)bounds.X + bounds.Width) * 72 > 0 &&
+            ((double)bounds.Y + bounds.Height) * 72 > 0;
+    }
+
+    public void SavePng(string imagePath, PdfCropRegion figureRegion,
+        IEnumerable<PdfCropRegion> associatedRegions, double paddingPoints)
+    {
+        if (!double.IsFinite(paddingPoints) || paddingPoints < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(paddingPoints),
+                "Padding must be a finite, nonnegative number.");
+        }
+
+        if (!TryGetPageSize(figureRegion.PageNumber, out double width, out double height))
+        {
+            throw new InvalidDataException("A figure has an invalid page or source region.");
+        }
+
+        RectangleF clipped;
+
+        if (figureRegion.IsWholePage)
+        {
+            clipped = RectangleF.FromLTRB(0, 0, (float)width, (float)height);
+        }
+        else
+        {
+            RectangleF bounds = figureRegion.BoundsInInches;
+
+            if (!HasValidBounds(bounds))
+            {
+                throw new InvalidDataException("A figure has an invalid page or source region.");
+            }
+
+            double left = bounds.X;
+            double top = bounds.Y;
+            double right = (double)bounds.X + bounds.Width;
+            double bottom = (double)bounds.Y + bounds.Height;
+
+            foreach (PdfCropRegion associatedRegion in associatedRegions)
+            {
+                if (associatedRegion.PageNumber != figureRegion.PageNumber || !IsUsableRegion(associatedRegion))
+                {
+                    continue;
+                }
+
+                RectangleF associatedBounds = associatedRegion.BoundsInInches;
+                left = Math.Min(left, associatedBounds.X);
+                top = Math.Min(top, associatedBounds.Y);
+                right = Math.Max(right, (double)associatedBounds.X + associatedBounds.Width);
+                bottom = Math.Max(bottom, (double)associatedBounds.Y + associatedBounds.Height);
+            }
+
+            // Provider coordinates are inches; PDF rendering bounds use 72 points per inch.
+            left = Math.Clamp(left * 72 - paddingPoints, 0, width);
+            top = Math.Clamp(top * 72 - paddingPoints, 0, height);
+            right = Math.Clamp(right * 72 + paddingPoints, 0, width);
+            bottom = Math.Clamp(bottom * 72 + paddingPoints, 0, height);
+            clipped = RectangleF.FromLTRB((float)left, (float)top, (float)right, (float)bottom);
+        }
+
+        if (!float.IsFinite(clipped.Width) || !float.IsFinite(clipped.Height) ||
+            clipped.Width <= 0 || clipped.Height <= 0)
+        {
+            throw new InvalidDataException("A figure crop is empty after clamping to the PDF page.");
+        }
+
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            stream.Position = 0;
+            Conversion.SavePng(imagePath, stream, page: figureRegion.PageNumber - 1, leaveOpen: true,
+                options: new RenderOptions(Dpi: 300, Bounds: clipped, DpiRelativeToBounds: true));
+            return;
+        }
+
+        throw new PlatformNotSupportedException("PDF figure rendering requires Windows, Linux, or macOS.");
+    }
+
+    private bool TryGetPageSize(int pageNumber, out double width, out double height)
+    {
+        width = 0;
+        height = 0;
+
+        if (pageNumber <= 0)
+        {
+            return false;
+        }
+
+        (double Width, double Height)[] sizes = GetPageSizes();
+
+        if (pageNumber > sizes.Length)
+        {
+            return false;
+        }
+
+        (width, height) = sizes[pageNumber - 1];
+        return double.IsFinite(width) && double.IsFinite(height) && width > 0 && height > 0;
+    }
+
+    private (double Width, double Height)[] GetPageSizes()
+    {
+        if (pageSizes is not null)
+        {
+            return pageSizes;
+        }
+
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            stream.Position = 0;
+            pageSizes = Conversion.GetPageSizes(stream, leaveOpen: true)
+                .Select(size => ((double)size.Width, (double)size.Height))
+                .ToArray();
+            return pageSizes;
+        }
+
+        throw new PlatformNotSupportedException("PDF figure rendering requires Windows, Linux, or macOS.");
+    }
+
+    private static bool HasValidBounds(RectangleF bounds) =>
+        float.IsFinite(bounds.X) && float.IsFinite(bounds.Y) &&
+        float.IsFinite(bounds.Width) && float.IsFinite(bounds.Height) &&
+        bounds.Width > 0 && bounds.Height > 0;
+}

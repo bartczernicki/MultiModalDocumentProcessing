@@ -9,11 +9,14 @@ internal sealed class ContentUnderstandingProcessor
 {
     private readonly ContentUnderstandingClient client;
     private readonly string analyzerId;
+    private readonly CustomCropOptions? cropOptions;
 
-    public ContentUnderstandingProcessor(ContentUnderstandingClient client, string analyzerId = "prebuilt-layout")
+    public ContentUnderstandingProcessor(ContentUnderstandingClient client, string analyzerId = "prebuilt-layout",
+        CustomCropOptions? cropOptions = null)
     {
         this.client = client;
         this.analyzerId = analyzerId;
+        this.cropOptions = cropOptions;
     }
 
     public async Task ProcessAsync(string docsDirectory, string imagesDirectory)
@@ -73,6 +76,7 @@ internal sealed class ContentUnderstandingProcessor
                 }
 
                 using var pdfStream = new MemoryStream(documentBytes, writable: false);
+                PdfCustomCropper? cropper = cropOptions is null ? null : new PdfCustomCropper(pdfStream);
                 int imagesSaved = 0;
 
                 foreach (DocumentContent document in result.Contents.OfType<DocumentContent>())
@@ -98,15 +102,30 @@ internal sealed class ContentUnderstandingProcessor
                             throw new InvalidDataException("A figure has no source regions.");
                         }
 
+                        PdfCropRegion[] associatedRegions = [];
+
+                        if (cropOptions is not null)
+                        {
+                            associatedRegions = GetAssociatedRegions(figure, cropOptions, cropper!);
+                        }
+
                         for (int regionIndex = 0; regionIndex < regions.Length; regionIndex++)
                         {
                             DocumentSource region = regions[regionIndex];
-                            RectangleF bounds = GetPointBounds(region);
                             string suffix = regions.Length == 1 ? "" : $"-{regionIndex + 1}";
                             string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}{suffix}.png");
 
-                            pdfStream.Position = 0;
-                            SaveFigurePng(imagePath, pdfStream, region.PageNumber - 1, bounds);
+                            if (cropOptions is null)
+                            {
+                                RectangleF bounds = GetPointBounds(region);
+                                pdfStream.Position = 0;
+                                SaveFigurePng(imagePath, pdfStream, region.PageNumber - 1, bounds);
+                            }
+                            else
+                            {
+                                cropper!.SavePng(imagePath, ToCropRegion(region), associatedRegions,
+                                    cropOptions.PaddingPoints);
+                            }
                             imagesSaved++;
                             totalImagesSaved++;
 
@@ -165,6 +184,58 @@ internal sealed class ContentUnderstandingProcessor
 
         return points;
     }
+
+    private static PdfCropRegion[] GetAssociatedRegions(DocumentFigure figure, CustomCropOptions options,
+        PdfCustomCropper cropper)
+    {
+        var regions = new List<PdfCropRegion>();
+
+        if (options.IncludeCaption)
+        {
+            AddRegions(figure.Caption?.Source, "caption");
+        }
+
+        if (options.IncludeFootnotes)
+        {
+            foreach (DocumentFootnote footnote in figure.Footnotes)
+            {
+                AddRegions(footnote.Source, "footnote");
+            }
+        }
+
+        return regions.ToArray();
+
+        void AddRegions(string? source, string kind)
+        {
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                return;
+            }
+
+            try
+            {
+                foreach (DocumentSource region in DocumentSource.Parse(source))
+                {
+                    PdfCropRegion cropRegion = ToCropRegion(region);
+
+                    if (cropper.IsUsableRegion(cropRegion))
+                    {
+                        regions.Add(cropRegion);
+                        continue;
+                    }
+
+                    Console.WriteLine($"  Warning: Ignored invalid {kind} region for figure {figure.Id}.");
+                }
+            }
+            catch (FormatException)
+            {
+                Console.WriteLine($"  Warning: Ignored malformed {kind} region for figure {figure.Id}.");
+            }
+        }
+    }
+
+    private static PdfCropRegion ToCropRegion(DocumentSource region) =>
+        new(region.PageNumber, region.BoundingBox ?? RectangleF.Empty);
 
     private static void SaveFigurePng(string imagePath, Stream pdfStream, int page, RectangleF bounds)
     {

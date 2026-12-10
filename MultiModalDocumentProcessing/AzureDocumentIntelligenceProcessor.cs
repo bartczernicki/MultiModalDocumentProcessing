@@ -1,3 +1,4 @@
+using System.Drawing;
 using Azure;
 using Azure.AI.DocumentIntelligence;
 
@@ -6,10 +7,12 @@ namespace MultiModalDocumentProcessing;
 internal sealed class AzureDocumentIntelligenceProcessor
 {
     private readonly DocumentIntelligenceClient client;
+    private readonly CustomCropOptions? cropOptions;
 
-    public AzureDocumentIntelligenceProcessor(DocumentIntelligenceClient client)
+    public AzureDocumentIntelligenceProcessor(DocumentIntelligenceClient client, CustomCropOptions? cropOptions = null)
     {
         this.client = client;
+        this.cropOptions = cropOptions;
     }
 
     public async Task ProcessAsync(string docsDirectory, string imagesDirectory)
@@ -63,19 +66,53 @@ internal sealed class AzureDocumentIntelligenceProcessor
 
                 Operation<AnalyzeResult> operation = await client.AnalyzeDocumentAsync(WaitUntil.Completed, options);
                 AnalyzeResult result = operation.Value;
+                using MemoryStream? pdfStream = cropOptions is null
+                    ? null
+                    : new MemoryStream(documentBytes, writable: false);
+                PdfCustomCropper? cropper = pdfStream is null ? null : new PdfCustomCropper(pdfStream);
                 int imagesSaved = 0;
 
                 foreach (DocumentFigure figure in result.Figures)
                 {
-                    Response<BinaryData> image = await client.GetAnalyzeResultFigureAsync(
-                        result.ModelId, operation.Id, figure.Id);
+                    if (cropOptions is null)
+                    {
+                        Response<BinaryData> image = await client.GetAnalyzeResultFigureAsync(
+                            result.ModelId, operation.Id, figure.Id);
 
-                    string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}.png");
-                    await File.WriteAllBytesAsync(imagePath, image.Value.ToArray());
-                    imagesSaved++;
-                    totalImagesSaved++;
+                        string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}.png");
+                        await File.WriteAllBytesAsync(imagePath, image.Value.ToArray());
+                        imagesSaved++;
+                        totalImagesSaved++;
 
-                    Console.WriteLine($"  Saved figure {figure.Id}");
+                        Console.WriteLine($"  Saved figure {figure.Id}");
+                        continue;
+                    }
+
+                    ValidateFigureId(figure.Id);
+
+                    if (figure.BoundingRegions.Count == 0)
+                    {
+                        throw new InvalidDataException("A figure has no bounding regions.");
+                    }
+
+                    PdfCropRegion[] associatedRegions = GetAssociatedRegions(figure, result, cropOptions, cropper!);
+
+                    for (int regionIndex = 0; regionIndex < figure.BoundingRegions.Count; regionIndex++)
+                    {
+                        if (!TryCreateRegion(figure.BoundingRegions[regionIndex], result, allowWholePage: true,
+                            out PdfCropRegion region))
+                        {
+                            throw new InvalidDataException("A figure has an invalid page, unit, or bounding region.");
+                        }
+
+                        string suffix = figure.BoundingRegions.Count == 1 ? "" : $"-{regionIndex + 1}";
+                        string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}{suffix}.png");
+                        cropper!.SavePng(imagePath, region, associatedRegions, cropOptions.PaddingPoints);
+                        imagesSaved++;
+                        totalImagesSaved++;
+
+                        Console.WriteLine($"  Saved figure {figure.Id}{suffix}");
+                    }
                 }
 
                 successfulDocuments++;
@@ -86,7 +123,8 @@ internal sealed class AzureDocumentIntelligenceProcessor
                 failedDocuments++;
                 Console.WriteLine($"  Failed {fileName}: HTTP {exception.Status}, error {exception.ErrorCode ?? "Unknown"}.");
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+                InvalidDataException or FormatException or ArgumentException or PlatformNotSupportedException)
             {
                 failedDocuments++;
                 Console.WriteLine($"  Failed {fileName}: {exception.Message}");
@@ -96,5 +134,123 @@ internal sealed class AzureDocumentIntelligenceProcessor
         }
 
         Console.WriteLine($"Finished: {successfulDocuments} PDF(s) succeeded, {failedDocuments} failed, {totalImagesSaved} image(s) saved.");
+    }
+
+    private static void ValidateFigureId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id is "." or ".." ||
+            id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || id.Contains('/') || id.Contains('\\'))
+        {
+            throw new InvalidDataException("A figure has an invalid filename identifier.");
+        }
+    }
+
+    private static PdfCropRegion[] GetAssociatedRegions(DocumentFigure figure, AnalyzeResult result,
+        CustomCropOptions options, PdfCustomCropper cropper)
+    {
+        var regions = new List<PdfCropRegion>();
+
+        if (options.IncludeCaption)
+        {
+            AddRegions(figure.Caption?.BoundingRegions, "caption");
+        }
+
+        if (options.IncludeFootnotes)
+        {
+            foreach (DocumentFootnote footnote in figure.Footnotes)
+            {
+                AddRegions(footnote.BoundingRegions, "footnote");
+            }
+        }
+
+        return regions.ToArray();
+
+        void AddRegions(IEnumerable<BoundingRegion>? sourceRegions, string kind)
+        {
+            if (sourceRegions is null)
+            {
+                return;
+            }
+
+            foreach (BoundingRegion sourceRegion in sourceRegions)
+            {
+                if (TryCreateRegion(sourceRegion, result, allowWholePage: false, out PdfCropRegion region) &&
+                    cropper.IsUsableRegion(region))
+                {
+                    regions.Add(region);
+                }
+                else
+                {
+                    Console.WriteLine($"  Warning: Ignored invalid {kind} region for figure {figure.Id}.");
+                }
+            }
+        }
+    }
+
+    private static bool TryCreateRegion(BoundingRegion region, AnalyzeResult result, bool allowWholePage,
+        out PdfCropRegion cropRegion)
+    {
+        cropRegion = default;
+
+        if (region.PageNumber <= 0 || !UsesInchCoordinates(result, region.PageNumber))
+        {
+            return false;
+        }
+
+        IReadOnlyList<float> polygon = region.Polygon;
+
+        if (polygon.Count == 0)
+        {
+            if (allowWholePage)
+            {
+                cropRegion = new PdfCropRegion(region.PageNumber, RectangleF.Empty, IsWholePage: true);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (polygon.Count < 6 || polygon.Count % 2 != 0)
+        {
+            return false;
+        }
+
+        float left = float.PositiveInfinity;
+        float top = float.PositiveInfinity;
+        float right = float.NegativeInfinity;
+        float bottom = float.NegativeInfinity;
+
+        for (int index = 0; index < polygon.Count; index += 2)
+        {
+            float x = polygon[index];
+            float y = polygon[index + 1];
+
+            if (!float.IsFinite(x) || !float.IsFinite(y))
+            {
+                return false;
+            }
+
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x);
+            bottom = Math.Max(bottom, y);
+        }
+
+        RectangleF bounds = RectangleF.FromLTRB(left, top, right, bottom);
+
+        if (!float.IsFinite(bounds.Width) || !float.IsFinite(bounds.Height) ||
+            bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return false;
+        }
+
+        cropRegion = new PdfCropRegion(region.PageNumber, bounds);
+        return true;
+    }
+
+    private static bool UsesInchCoordinates(AnalyzeResult result, int pageNumber)
+    {
+        LengthUnit? unit = result.Pages.FirstOrDefault(page => page.PageNumber == pageNumber)?.Unit;
+        return unit is null || unit == LengthUnit.Inch;
     }
 }
