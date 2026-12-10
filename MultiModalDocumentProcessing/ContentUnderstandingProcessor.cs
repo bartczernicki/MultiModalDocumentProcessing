@@ -10,13 +10,18 @@ internal sealed class ContentUnderstandingProcessor
     private readonly ContentUnderstandingClient client;
     private readonly string analyzerId;
     private readonly CustomCropOptions? cropOptions;
+    private readonly IDataVisualizationClassifier? classifier;
+    private readonly IDataVisualizationCropRepair? cropRepair;
 
     public ContentUnderstandingProcessor(ContentUnderstandingClient client, string analyzerId = "prebuilt-layout",
-        CustomCropOptions? cropOptions = null)
+        CustomCropOptions? cropOptions = null, IDataVisualizationClassifier? classifier = null,
+        IDataVisualizationCropRepair? cropRepair = null)
     {
         this.client = client;
         this.analyzerId = analyzerId;
         this.cropOptions = cropOptions;
+        this.classifier = classifier;
+        this.cropRepair = cropRepair;
     }
 
     public async Task ProcessAsync(string docsDirectory, string imagesDirectory)
@@ -63,6 +68,8 @@ internal sealed class ContentUnderstandingProcessor
             try
             {
                 Directory.CreateDirectory(outputDirectory);
+                classifier?.PrepareOutputDirectory(outputDirectory);
+                cropRepair?.PrepareOutputDirectory(outputDirectory);
 
                 byte[] documentBytes = await File.ReadAllBytesAsync(pdfPath);
                 Operation<AnalysisResult> operation = await client.AnalyzeBinaryAsync(
@@ -76,7 +83,10 @@ internal sealed class ContentUnderstandingProcessor
                 }
 
                 using var pdfStream = new MemoryStream(documentBytes, writable: false);
-                PdfCustomCropper? cropper = cropOptions is null ? null : new PdfCustomCropper(pdfStream);
+                PdfCustomCropper? cropper = cropOptions is null && cropRepair is null
+                    ? null : new PdfCustomCropper(pdfStream);
+                Dictionary<string, PdfImageCrop>? sourceCrops = cropRepair is null
+                    ? null : new(StringComparer.Ordinal);
                 int imagesSaved = 0;
 
                 foreach (DocumentContent document in result.Contents.OfType<DocumentContent>())
@@ -120,18 +130,36 @@ internal sealed class ContentUnderstandingProcessor
                                 RectangleF bounds = GetPointBounds(region);
                                 pdfStream.Position = 0;
                                 SaveFigurePng(imagePath, pdfStream, region.PageNumber - 1, bounds);
+                                if (sourceCrops is not null)
+                                {
+                                    RecordSourceCrop(region, cropper!, sourceCrops, Path.GetFileName(imagePath));
+                                }
                             }
                             else
                             {
-                                cropper!.SavePng(imagePath, ToCropRegion(region), associatedRegions,
+                                PdfImageCrop crop = cropper!.ResolveCrop(ToCropRegion(region), associatedRegions,
                                     cropOptions.PaddingPoints);
+                                cropper.SavePng(imagePath, crop);
+                                if (sourceCrops is not null)
+                                {
+                                    sourceCrops[Path.GetFileName(imagePath)] = crop;
+                                }
                             }
                             imagesSaved++;
                             totalImagesSaved++;
 
                             Console.WriteLine($"  Saved figure {figure.Id}{suffix}");
+                            if (classifier is not null)
+                            {
+                                await classifier.ClassifyAsync(imagePath);
+                            }
                         }
                     }
+                }
+
+                if (cropRepair is not null)
+                {
+                    await cropRepair.ProcessAsync(outputDirectory, cropper!, sourceCrops!);
                 }
 
                 successfulDocuments++;
@@ -153,6 +181,20 @@ internal sealed class ContentUnderstandingProcessor
         }
 
         Console.WriteLine($"Finished: {successfulDocuments} PDF(s) succeeded, {failedDocuments} failed, {totalImagesSaved} image(s) saved.");
+    }
+
+    private static void RecordSourceCrop(DocumentSource region, PdfCustomCropper cropper,
+        Dictionary<string, PdfImageCrop> sourceCrops, string fileName)
+    {
+        try
+        {
+            sourceCrops[fileName] = cropper.ResolveCrop(ToCropRegion(region), [], 0);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or PlatformNotSupportedException)
+        {
+            Console.WriteLine($"  Warning: Could not retain PDF crop bounds for {fileName}; repair will be skipped.");
+        }
     }
 
     private static void ValidateFigureId(string? id)

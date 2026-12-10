@@ -8,6 +8,8 @@ internal readonly record struct PdfCropRegion(
     RectangleF BoundsInInches,
     bool IsWholePage = false);
 
+internal readonly record struct PdfImageCrop(int PageNumber, RectangleF BoundsInPoints);
+
 internal sealed class PdfCustomCropper
 {
     private readonly Stream stream;
@@ -36,6 +38,13 @@ internal sealed class PdfCustomCropper
 
     // Combine same-page regions and render a padded crop from the original PDF.
     public void SavePng(string imagePath, PdfCropRegion figureRegion,
+        IEnumerable<PdfCropRegion> associatedRegions, double paddingPoints)
+    {
+        SavePng(imagePath, ResolveCrop(figureRegion, associatedRegions, paddingPoints));
+    }
+
+    // Retain the exact padded, page-clamped rectangle for later directional repairs.
+    public PdfImageCrop ResolveCrop(PdfCropRegion figureRegion,
         IEnumerable<PdfCropRegion> associatedRegions, double paddingPoints)
     {
         if (!double.IsFinite(paddingPoints) || paddingPoints < 0)
@@ -97,15 +106,79 @@ internal sealed class PdfCustomCropper
             throw new InvalidDataException("A figure crop is empty after clamping to the PDF page.");
         }
 
+        return new PdfImageCrop(figureRegion.PageNumber, clipped);
+    }
+
+    // Add percentages of the current crop size only on the requested edges.
+    public PdfImageCrop ExpandCrop(PdfImageCrop crop, double topPercent, double bottomPercent,
+        double leftPercent, double rightPercent)
+    {
+        ValidatePercentage(topPercent, nameof(topPercent));
+        ValidatePercentage(bottomPercent, nameof(bottomPercent));
+        ValidatePercentage(leftPercent, nameof(leftPercent));
+        ValidatePercentage(rightPercent, nameof(rightPercent));
+        ValidateCrop(crop, out double pageWidth, out double pageHeight);
+        RectangleF bounds = crop.BoundsInPoints;
+        float left = leftPercent == 0 ? bounds.Left
+            : (float)Math.Clamp(bounds.X - bounds.Width * leftPercent / 100, 0, pageWidth);
+        float top = topPercent == 0 ? bounds.Top
+            : (float)Math.Clamp(bounds.Y - bounds.Height * topPercent / 100, 0, pageHeight);
+        float right = rightPercent == 0 ? bounds.Right
+            : (float)Math.Clamp((double)bounds.X + bounds.Width + bounds.Width * rightPercent / 100, 0, pageWidth);
+        float bottom = bottomPercent == 0 ? bounds.Bottom
+            : (float)Math.Clamp((double)bounds.Y + bounds.Height + bounds.Height * bottomPercent / 100, 0, pageHeight);
+
+        if (left == bounds.Left && top == bounds.Top && right == bounds.Right && bottom == bounds.Bottom)
+        {
+            return crop;
+        }
+
+        RectangleF expanded = RectangleF.FromLTRB(left, top, right, bottom);
+        if (left == bounds.Left && right == bounds.Right)
+        {
+            expanded.Width = bounds.Width;
+        }
+        if (top == bounds.Top && bottom == bounds.Bottom)
+        {
+            expanded.Height = bounds.Height;
+        }
+        return new PdfImageCrop(crop.PageNumber, expanded);
+    }
+
+    public void SavePng(string imagePath, PdfImageCrop crop)
+    {
+        ValidateCrop(crop, out _, out _);
+
         if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
         {
             stream.Position = 0;
-            Conversion.SavePng(imagePath, stream, page: figureRegion.PageNumber - 1, leaveOpen: true,
-                options: new RenderOptions(Dpi: 300, Bounds: clipped, DpiRelativeToBounds: true));
+            Conversion.SavePng(imagePath, stream, page: crop.PageNumber - 1, leaveOpen: true,
+                options: new RenderOptions(Dpi: 300, Bounds: crop.BoundsInPoints, DpiRelativeToBounds: true));
             return;
         }
 
         throw new PlatformNotSupportedException("PDF figure rendering requires Windows, Linux, or macOS.");
+    }
+
+    private void ValidateCrop(PdfImageCrop crop, out double pageWidth, out double pageHeight)
+    {
+        RectangleF bounds = crop.BoundsInPoints;
+
+        if (!TryGetPageSize(crop.PageNumber, out pageWidth, out pageHeight) || !HasValidBounds(bounds) ||
+            bounds.X < 0 || bounds.Y < 0 ||
+            (double)bounds.X + bounds.Width > pageWidth + 0.001 ||
+            (double)bounds.Y + bounds.Height > pageHeight + 0.001)
+        {
+            throw new InvalidDataException("A figure crop must have valid bounds within its PDF page.");
+        }
+    }
+
+    private static void ValidatePercentage(double value, string parameterName)
+    {
+        if (!double.IsFinite(value) || value < 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, "Padding percentages must be finite and nonnegative.");
+        }
     }
 
     // Analysis page numbers are one-based; the cached page-size array is zero-based.

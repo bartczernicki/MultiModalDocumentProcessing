@@ -8,11 +8,16 @@ internal sealed class AzureDocumentIntelligenceProcessor
 {
     private readonly DocumentIntelligenceClient client;
     private readonly CustomCropOptions? cropOptions;
+    private readonly IDataVisualizationClassifier? classifier;
+    private readonly IDataVisualizationCropRepair? cropRepair;
 
-    public AzureDocumentIntelligenceProcessor(DocumentIntelligenceClient client, CustomCropOptions? cropOptions = null)
+    public AzureDocumentIntelligenceProcessor(DocumentIntelligenceClient client, CustomCropOptions? cropOptions = null,
+        IDataVisualizationClassifier? classifier = null, IDataVisualizationCropRepair? cropRepair = null)
     {
         this.client = client;
         this.cropOptions = cropOptions;
+        this.classifier = classifier;
+        this.cropRepair = cropRepair;
     }
 
     public async Task ProcessAsync(string docsDirectory, string imagesDirectory)
@@ -59,6 +64,8 @@ internal sealed class AzureDocumentIntelligenceProcessor
             try
             {
                 Directory.CreateDirectory(outputDirectory);
+                classifier?.PrepareOutputDirectory(outputDirectory);
+                cropRepair?.PrepareOutputDirectory(outputDirectory);
 
                 byte[] documentBytes = await File.ReadAllBytesAsync(pdfPath);
                 AnalyzeDocumentOptions options = new("prebuilt-layout", BinaryData.FromBytes(documentBytes));
@@ -66,10 +73,12 @@ internal sealed class AzureDocumentIntelligenceProcessor
 
                 Operation<AnalyzeResult> operation = await client.AnalyzeDocumentAsync(WaitUntil.Completed, options);
                 AnalyzeResult result = operation.Value;
-                using MemoryStream? pdfStream = cropOptions is null
+                using MemoryStream? pdfStream = cropOptions is null && cropRepair is null
                     ? null
                     : new MemoryStream(documentBytes, writable: false);
                 PdfCustomCropper? cropper = pdfStream is null ? null : new PdfCustomCropper(pdfStream);
+                Dictionary<string, PdfImageCrop>? sourceCrops = cropRepair is null
+                    ? null : new(StringComparer.Ordinal);
                 int imagesSaved = 0;
 
                 foreach (DocumentFigure figure in result.Figures)
@@ -81,10 +90,18 @@ internal sealed class AzureDocumentIntelligenceProcessor
 
                         string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}.png");
                         await File.WriteAllBytesAsync(imagePath, image.Value.ToArray());
+                        if (sourceCrops is not null)
+                        {
+                            RecordDownloadedCrop(figure, result, cropper!, sourceCrops, Path.GetFileName(imagePath));
+                        }
                         imagesSaved++;
                         totalImagesSaved++;
 
                         Console.WriteLine($"  Saved figure {figure.Id}");
+                        if (classifier is not null)
+                        {
+                            await classifier.ClassifyAsync(imagePath);
+                        }
                         continue;
                     }
 
@@ -107,12 +124,26 @@ internal sealed class AzureDocumentIntelligenceProcessor
 
                         string suffix = figure.BoundingRegions.Count == 1 ? "" : $"-{regionIndex + 1}";
                         string imagePath = Path.Combine(outputDirectory, $"figure-{figure.Id}{suffix}.png");
-                        cropper!.SavePng(imagePath, region, associatedRegions, cropOptions.PaddingPoints);
+                        PdfImageCrop crop = cropper!.ResolveCrop(region, associatedRegions, cropOptions.PaddingPoints);
+                        cropper.SavePng(imagePath, crop);
+                        if (sourceCrops is not null)
+                        {
+                            sourceCrops[Path.GetFileName(imagePath)] = crop;
+                        }
                         imagesSaved++;
                         totalImagesSaved++;
 
                         Console.WriteLine($"  Saved figure {figure.Id}{suffix}");
+                        if (classifier is not null)
+                        {
+                            await classifier.ClassifyAsync(imagePath);
+                        }
                     }
+                }
+
+                if (cropRepair is not null)
+                {
+                    await cropRepair.ProcessAsync(outputDirectory, cropper!, sourceCrops!);
                 }
 
                 successfulDocuments++;
@@ -134,6 +165,44 @@ internal sealed class AzureDocumentIntelligenceProcessor
         }
 
         Console.WriteLine($"Finished: {successfulDocuments} PDF(s) succeeded, {failedDocuments} failed, {totalImagesSaved} image(s) saved.");
+    }
+
+    // Downloaded figures keep their original bytes; retain single-page source bounds only for repairs.
+    private static void RecordDownloadedCrop(DocumentFigure figure, AnalyzeResult result, PdfCustomCropper cropper,
+        Dictionary<string, PdfImageCrop> sourceCrops, string fileName)
+    {
+        try
+        {
+            var regions = new List<PdfCropRegion>();
+
+            foreach (BoundingRegion sourceRegion in figure.BoundingRegions)
+            {
+                if (!TryCreateRegion(sourceRegion, result, allowWholePage: true, out PdfCropRegion region) ||
+                    (regions.Count > 0 && regions[0].PageNumber != region.PageNumber))
+                {
+                    throw new InvalidDataException("The downloaded figure has ambiguous source geometry.");
+                }
+
+                regions.Add(region);
+            }
+
+            if (regions.Count == 0)
+            {
+                throw new InvalidDataException("The downloaded figure has no source geometry.");
+            }
+
+            PdfCropRegion basis = regions.FirstOrDefault(region => region.IsWholePage);
+            if (!basis.IsWholePage)
+            {
+                basis = regions[0];
+            }
+            sourceCrops[fileName] = cropper.ResolveCrop(basis, regions, 0);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or PlatformNotSupportedException)
+        {
+            Console.WriteLine($"  Warning: Could not retain unambiguous PDF crop bounds for {fileName}; repair will be skipped.");
+        }
     }
 
     private static void ValidateFigureId(string? id)

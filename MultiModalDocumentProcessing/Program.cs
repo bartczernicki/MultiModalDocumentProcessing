@@ -22,11 +22,27 @@ class Program
         string? contentUnderstandingApiKey = configuration["ContentUnderstandingAPIKey"];
         string? decisionModelEndpoint = configuration["DecisionModelEndpoint"];
         string? decisionModelApiKey = configuration["DecisionModelEndpointAPIKey"];
+        string? decisionModelDeploymentName = configuration["DecisionModelDeploymentName"];
         bool dataVisualizationClassifier = bool.Parse(
             configuration["DecisionModel:DataVisualizationClassifier"] ?? "true");
-        double dataVisualizationClassifierThreshold = double.Parse(
+        bool validDataVisualizationThreshold = double.TryParse(
             configuration["DecisionModel:DataVisualizationClassifierThreshhold"] ?? "0.7",
-            CultureInfo.InvariantCulture);
+            NumberStyles.Float, CultureInfo.InvariantCulture, out double dataVisualizationClassifierThreshold) &&
+            double.IsFinite(dataVisualizationClassifierThreshold) &&
+            dataVisualizationClassifierThreshold is >= 0 and <= 1;
+        bool validClippingThreshold = double.TryParse(
+            configuration["DecisionModel:DataVisualizationClippingThreshold"] ?? "0.7",
+            NumberStyles.Float, CultureInfo.InvariantCulture, out double dataVisualizationClippingThreshold) &&
+            double.IsFinite(dataVisualizationClippingThreshold) &&
+            dataVisualizationClippingThreshold is >= 0 and <= 1;
+        bool validAdditionalPaddingPercent = double.TryParse(
+            configuration["DecisionModel:DataVisualizationAdditionalPaddingPercent"] ?? "5",
+            NumberStyles.Float, CultureInfo.InvariantCulture, out double dataVisualizationAdditionalPaddingPercent) &&
+            double.IsFinite(dataVisualizationAdditionalPaddingPercent) &&
+            dataVisualizationAdditionalPaddingPercent > 0;
+        using HttpClient? decisionModelHttpClient = dataVisualizationClassifier
+            ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            : null;
 
         Console.ForegroundColor = ConsoleColor.Yellow;
         Console.WriteLine("""
@@ -103,13 +119,57 @@ class Program
                         }
                     }
 
+                    IDataVisualizationClassifier? classifier = null;
+                    IDataVisualizationCropRepair? cropRepair = null;
+
+                    if (dataVisualizationClassifier)
+                    {
+                        if (string.IsNullOrWhiteSpace(decisionModelEndpoint) ||
+                            string.IsNullOrWhiteSpace(decisionModelApiKey) ||
+                            string.IsNullOrWhiteSpace(decisionModelDeploymentName))
+                        {
+                            Console.WriteLine("Set DecisionModelEndpoint, DecisionModelEndpointAPIKey, and " +
+                                "DecisionModelDeploymentName user secrets before classifying images.");
+                            break;
+                        }
+
+                        if (!Uri.TryCreate(decisionModelEndpoint, UriKind.Absolute, out Uri? decisionEndpointUri) ||
+                            decisionEndpointUri.Scheme != Uri.UriSchemeHttps)
+                        {
+                            Console.WriteLine("The Decision model endpoint must be a valid HTTPS URL.");
+                            break;
+                        }
+
+                        if (!validDataVisualizationThreshold)
+                        {
+                            Console.WriteLine("DecisionModel:DataVisualizationClassifierThreshhold must be " +
+                                "a finite number between 0 and 1.");
+                            break;
+                        }
+
+                        if (!validClippingThreshold || !validAdditionalPaddingPercent)
+                        {
+                            Console.WriteLine(!validClippingThreshold
+                                ? "DecisionModel:DataVisualizationClippingThreshold must be a finite number between 0 and 1."
+                                : "DecisionModel:DataVisualizationAdditionalPaddingPercent must be a finite, positive number.");
+                            break;
+                        }
+
+                        var decisionClient = new DecisionModelClient(decisionModelHttpClient!, decisionEndpointUri,
+                            decisionModelApiKey, decisionModelDeploymentName);
+                        classifier = new DataVisualizationClassifier(decisionClient, dataVisualizationClassifierThreshold);
+                        cropRepair = new DataVisualizationCropRepair(decisionClient,
+                            new DataVisualizationCropRepairOptions(dataVisualizationClippingThreshold,
+                                dataVisualizationAdditionalPaddingPercent));
+                    }
+
                     if (choice is "1" or "2")
                     {
                         var clientOptions = new DocumentIntelligenceClientOptions(
                             DocumentIntelligenceClientOptions.ServiceVersion.V2024_11_30);
                         var client = new DocumentIntelligenceClient(
                             endpointUri, new AzureKeyCredential(selectedApiKey), clientOptions);
-                        var processor = new AzureDocumentIntelligenceProcessor(client, cropOptions);
+                        var processor = new AzureDocumentIntelligenceProcessor(client, cropOptions, classifier, cropRepair);
                         string outputPrefix = useCustomCropping ? "AzureDocumentIntelligenceLayoutWithCustom" : "AzureDocumentIntelligence";
 
                         await processor.ProcessAsync(docsDirectory,
@@ -122,7 +182,8 @@ class Program
                         var client = new ContentUnderstandingClient(
                             endpointUri, new AzureKeyCredential(selectedApiKey), clientOptions);
                         string outputPrefix = useCustomCropping ? "ContentUnderstandingLayoutWithCustom" : "ContentUnderstandingLayout";
-                        var processor = new ContentUnderstandingProcessor(client, "prebuilt-layout", cropOptions);
+                        var processor = new ContentUnderstandingProcessor(client, "prebuilt-layout", cropOptions, classifier,
+                            cropRepair);
 
                         await processor.ProcessAsync(docsDirectory,
                             Path.Combine(AppContext.BaseDirectory, outputPrefix, "Images"));
