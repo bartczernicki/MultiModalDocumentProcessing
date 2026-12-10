@@ -185,6 +185,7 @@ internal sealed class ContentUnderstandingProcessor
         return points;
     }
 
+    // Collect associated labels; the shared cropper includes only regions on the figure's page.
     private static PdfCropRegion[] GetAssociatedRegions(DocumentFigure figure, CustomCropOptions options,
         PdfCustomCropper cropper)
     {

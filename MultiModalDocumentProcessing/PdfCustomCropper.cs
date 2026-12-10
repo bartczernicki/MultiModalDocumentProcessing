@@ -19,6 +19,7 @@ internal sealed class PdfCustomCropper
         this.stream = stream;
     }
 
+    // Optional caption/footnote regions must overlap a real page before expanding the crop.
     public bool IsUsableRegion(PdfCropRegion region)
     {
         if (region.IsWholePage || !HasValidBounds(region.BoundsInInches) ||
@@ -33,6 +34,7 @@ internal sealed class PdfCustomCropper
             ((double)bounds.Y + bounds.Height) * 72 > 0;
     }
 
+    // Combine same-page regions and render a padded crop from the original PDF.
     public void SavePng(string imagePath, PdfCropRegion figureRegion,
         IEnumerable<PdfCropRegion> associatedRegions, double paddingPoints)
     {
@@ -81,7 +83,7 @@ internal sealed class PdfCustomCropper
                 bottom = Math.Max(bottom, (double)associatedBounds.Y + associatedBounds.Height);
             }
 
-            // Provider coordinates are inches; PDF rendering bounds use 72 points per inch.
+            // Convert inches to PDF points, pad every edge, then clip to the page.
             left = Math.Clamp(left * 72 - paddingPoints, 0, width);
             top = Math.Clamp(top * 72 - paddingPoints, 0, height);
             right = Math.Clamp(right * 72 + paddingPoints, 0, width);
@@ -106,6 +108,7 @@ internal sealed class PdfCustomCropper
         throw new PlatformNotSupportedException("PDF figure rendering requires Windows, Linux, or macOS.");
     }
 
+    // Analysis page numbers are one-based; the cached page-size array is zero-based.
     private bool TryGetPageSize(int pageNumber, out double width, out double height)
     {
         width = 0;
@@ -127,6 +130,7 @@ internal sealed class PdfCustomCropper
         return double.IsFinite(width) && double.IsFinite(height) && width > 0 && height > 0;
     }
 
+    // Read actual page dimensions once per PDF; rendering and clamping use the same units.
     private (double Width, double Height)[] GetPageSizes()
     {
         if (pageSizes is not null)

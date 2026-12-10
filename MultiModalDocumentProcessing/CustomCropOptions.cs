@@ -8,6 +8,7 @@ internal sealed record CustomCropOptions(
     bool IncludeCaption = true,
     bool IncludeFootnotes = true)
 {
+    // Validate shared crop settings before the custom modes make an analysis request.
     public static CustomCropOptions FromConfiguration(IConfiguration configuration)
     {
         IConfigurationSection section = configuration.GetSection("CustomCrop");

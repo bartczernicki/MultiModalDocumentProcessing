@@ -145,6 +145,7 @@ internal sealed class AzureDocumentIntelligenceProcessor
         }
     }
 
+    // Collect only this figure's enabled captions and footnotes for the shared cropper.
     private static PdfCropRegion[] GetAssociatedRegions(DocumentFigure figure, AnalyzeResult result,
         CustomCropOptions options, PdfCustomCropper cropper)
     {
@@ -187,6 +188,7 @@ internal sealed class AzureDocumentIntelligenceProcessor
         }
     }
 
+    // Convert DI polygons to inch-based rectangles; empty figure polygons cover the whole page.
     private static bool TryCreateRegion(BoundingRegion region, AnalyzeResult result, bool allowWholePage,
         out PdfCropRegion cropRegion)
     {
