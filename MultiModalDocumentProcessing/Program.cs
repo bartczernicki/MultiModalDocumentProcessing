@@ -1,4 +1,5 @@
-﻿using Azure;
+﻿using System.Globalization;
+using Azure;
 using Azure.AI.ContentUnderstanding;
 using Azure.AI.DocumentIntelligence;
 using Microsoft.Extensions.Configuration;
@@ -10,6 +11,8 @@ class Program
     static async Task Main(string[] args)
     {
         IConfigurationRoot configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
             .AddUserSecrets<Program>()
             .Build();
 
@@ -19,6 +22,11 @@ class Program
         string? contentUnderstandingApiKey = configuration["ContentUnderstandingAPIKey"];
         string? decisionModelEndpoint = configuration["DecisionModelEndpoint"];
         string? decisionModelApiKey = configuration["DecisionModelEndpointAPIKey"];
+        bool dataVisualizationClassifier = bool.Parse(
+            configuration["DecisionModel:DataVisualizationClassifier"] ?? "true");
+        double dataVisualizationClassifierThreshold = double.Parse(
+            configuration["DecisionModel:DataVisualizationClassifierThreshhold"] ?? "0.7",
+            CultureInfo.InvariantCulture);
 
         Console.ForegroundColor = ConsoleColor.Yellow;
         Console.WriteLine("""
