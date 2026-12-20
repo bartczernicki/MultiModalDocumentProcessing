@@ -66,7 +66,7 @@ dotnet user-secrets set "ContentUnderstandingAPIKey" "<content-understanding-api
 
 Options 3/4 use the dedicated pair if either dedicated setting exists, so supply both. If neither exists, they use the shared pair. A dedicated Document Intelligence resource may not support Content Understanding. If you only use Content Understanding with its dedicated pair, the shared secrets are unnecessary.
 
-**To start with extraction only:** set `DecisionModel:DataVisualizationClassifier` to `false` in [appsettings.json](MultiModalDocumentProcessing/appsettings.json). This disables both classification and clipping repair for every menu option, and the three Decision model settings are then optional.
+**For extraction only:** choose option `5` and enter `false`. This disables both classification and clipping repair for all four processing options, without requiring Decision model credentials.
 
 ### 4. Add PDFs and run
 
@@ -76,7 +76,7 @@ Put PDFs directly in [MultiModalDocumentProcessing/Docs/](MultiModalDocumentProc
 dotnet run --project MultiModalDocumentProcessing/MultiModalDocumentProcessing.csproj
 ```
 
-Choose a menu option to process every PDF, then inspect the output folders described below. The console reports each saved figure, classification result, crop assessment, and a final processing summary. Enter `0` to exit.
+Choose option `1`, `2`, `3`, or `4` to process every PDF, then inspect the output folders described below. The console reports each saved figure, classification result, crop assessment, and a final processing summary. Enter `0` to exit.
 
 ## Menu options
 
@@ -84,10 +84,11 @@ All four processing options use `prebuilt-layout`. When the Decision workflow is
 
 | Option | Menu | What it does | Output folder |
 | --- | --- | --- | --- |
-| `1` | Azure Document Intelligence | Downloads the figure PNGs returned by Document Intelligence. | `AzureDocumentIntelligence` |
+| `1` | Azure Document Intelligence (Layout API) | Downloads the figure PNGs returned by Document Intelligence. | `AzureDocumentIntelligence` |
 | `2` | Azure Document Intelligence (Layout API with custom padding and footnotes) | Uses Document Intelligence figure regions to render custom crops from the original PDF, including enabled captions, footnotes, and padding. | `AzureDocumentIntelligenceLayoutWithCustom` |
-| `3` | Content Understanding (Layout API) | Renders figure source regions reported by Content Understanding from the original PDF, without custom caption/footnote inclusion or initial padding. | `ContentUnderstandingLayout` |
+| `3` | Content Understanding (Layout API) | Downloads the figure images returned by Content Understanding as-is, without local cropping. | `ContentUnderstandingLayout` |
 | `4` | Content Understanding (Layout API with custom padding and footnotes) | Uses Content Understanding figure regions to render custom crops with enabled captions, footnotes, and padding. | `ContentUnderstandingLayoutWithCustom` |
+| `5` | Configure Decision Model Settings | Shows the current setting. Enter `true` to enable classification and clipping repair after extraction, or `false` for extraction only. The choice applies to options 1–4 and is saved for future runs. | — |
 | `0` | Exit | Closes the application. | — |
 
 ### Where results are saved
@@ -136,12 +137,14 @@ Edit [MultiModalDocumentProcessing/appsettings.json](MultiModalDocumentProcessin
 | `CustomCrop:PaddingPoints` | Adds this many PDF points to every crop edge in options 2/4. One point is 1/72 inch; 12 points is 1/6 inch. Must be finite and nonnegative. |
 | `CustomCrop:IncludeCaption` | Includes service-identified caption regions on the figure's page in options 2/4. |
 | `CustomCrop:IncludeFootnotes` | Includes service-identified footnote regions on the figure's page in options 2/4. |
-| `DecisionModel:DataVisualizationClassifier` | Enables both classification and the second-pass clipping assessment for all processing options. |
+| `DecisionModel:DataVisualizationClassifier` | Default for classification and the second-pass clipping assessment across all processing options, unless overridden by a saved choice from option `5`. |
 | `DecisionModel:DataVisualizationClassifierThreshhold` | An image is accepted only when its data-visualization probability is strictly greater than this value. Must be between 0 and 1. Preserve the existing spelling `Threshhold`. |
 | `DecisionModel:DataVisualizationClippingThreshold` | A crop edge is expanded only when its `cut_off` probability is strictly greater than this value. Must be between 0 and 1. |
 | `DecisionModel:DataVisualizationAdditionalPaddingPercent` | Percentage of the current crop's height or width added to each flagged edge. Must be finite and positive. |
 
 The app loads `appsettings.json` from the executable directory, then user secrets. User secrets override service and Decision settings. Custom crop settings are read separately from `appsettings.json` only. `.env` files and environment variables are not loaded as application configuration. After editing source settings, restart with `dotnet run` so the updated file is copied to the output.
+
+Option `5` saves only the `true` or `false` choice in `MultiModalDocumentProcessing/decision-model-enabled.txt` under the OS's per-user local application data directory. The saved choice overrides `DecisionModel:DataVisualizationClassifier` from both `appsettings.json` and user secrets. Delete the preference file to return to the configured default. Enabling checks the Decision endpoint, key, deployment name, thresholds, and padding locally before saving; it doesn't send a request. The menu doesn't change credentials or edit `appsettings.json`.
 
 ## How custom padding works
 
@@ -176,7 +179,7 @@ The prompts and criteria live in [DataVisualizationClassifier.cs](MultiModalDocu
 | Invalid endpoint, HTTP 401/403, or HTTP 404 | Use an HTTPS endpoint and the key belonging to that resource. Confirm the resource supports the selected service and API version. For Decision requests, verify the complete inference URL and deployment name. |
 | `Docs folder was not found` or no PDFs are found | Put PDFs directly in the project's `Docs/` folder and build/run again. Check `bin/Debug/net11.0/Docs/`, which is the default runtime input folder. |
 | Figures are saved, but none appear in `DataVisualizations/` | Check classification messages. Images may be below the threshold, or the request/response may have failed. Per-image classification failures preserve the extracted image and processing continues. |
-| An accepted figure has no repaired copy | No edge may exceed the clipping threshold, page bounds may prevent expansion, or source geometry may be missing/ambiguous. Downloaded Document Intelligence figures spanning multiple pages cannot be repaired through a single page crop. Check crop-assessment and repair messages. |
-| PDF rendering fails | Check native PDFium/SkiaSharp loading and platform compatibility, especially in containers. Local rendering is used by Content Understanding, custom crops, and crop repair, including repairs after option 1. |
+| An accepted figure has no repaired copy | No edge may exceed the clipping threshold, page bounds may prevent expansion, or source geometry may be missing/ambiguous. A downloaded figure needs unambiguous bounds on one page for repair. Check crop-assessment and repair messages. |
+| PDF rendering fails | Check native PDFium/SkiaSharp loading and platform compatibility, especially in containers. Local rendering is used by custom crops (options 2 and 4) and optional crop repair, not by the initial downloads in options 1 and 3. |
 
 Classification and repair failures are logged per image; repair failures preserve the extracted and accepted copies. A document extraction failure is reported for that PDF, and the app continues with the remaining PDFs. After correcting configuration, restart and rerun the same menu option to verify that figures are saved and, when enabled, classification and crop assessment complete.
