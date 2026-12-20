@@ -21,7 +21,7 @@ This .NET console app compares figure extraction with Azure Document Intelligenc
 
 Keeping chart titles, labels, units, legends, and footnotes with the figure preserves context for search. When the figures are indexed with image descriptions or multimodal embeddings, tools like [Foundry IQ](https://learn.microsoft.com/azure/search/multimodal-search-overview) can use that context to find relevant charts and retrieve the details that explain them.
 
-Find each figure in `Images/<PDF-name-without-extension>/` inside the [option's output folder](#menu-options) under `MultiModalDocumentProcessing/bin/Debug/net11.0/`. The Decision repairs shown here are saved under `DataVisualizations/ReProcessedWithAdditionalPadding/` in option 4's document folder.
+Find each figure in `Images/<PDF-name-without-extension>/` inside the [option's output folder](#menu-options) under `MultiModalDocumentProcessing/bin/Debug/net11.0/`. Decision repairs are saved under `DataVisualizations/ReProcessedWithAdditionalPadding/` in the same document folder.
 
 ### Page 18: Gross leverage ratio bridge (`figure-18.1.png`)
 
@@ -70,7 +70,55 @@ Source: [Amazon Q3 Earnings](MultiModalDocumentProcessing/Docs/Amazon%20Q3%20Ear
 | **3. Content Understanding** | <img src="MultiModalDocumentProcessing/bin/Debug/net11.0/ContentUnderstandingLayout/Images/Amazon%20Q3%20Earnings/figure-3.1.png" width="360" alt="Amazon net sales bar chart with the growth callout"> | Isolates the quarterly bars and growth callout. The segment pie is a separate `figure-3.2.png`. |
 | **4. Content Understanding with custom padding and footnotes** | <img src="MultiModalDocumentProcessing/bin/Debug/net11.0/ContentUnderstandingLayoutWithCustom/Images/Amazon%20Q3%20Earnings/figure-3.1.png" width="360" alt="Amazon net sales bars with the right edge of the segment pie clipped"> | Expands into the segment pie, but leaves out the rightmost segment value and the footnote. |
 
-No Decision repair was saved for the Amazon example. Option 2 is an alternative to option 4, not another step after it. To reproduce the repair comparisons, enable the Decision model with option 5 before running option 4. A repair is saved only if a flagged edge can be expanded.
+No Decision repair was saved for the Amazon example. Option 2 is an alternative to option 4, not another step after it. To reproduce a repair comparison, enable the Decision model with option 5 before running the corresponding processing option. A repair is saved only if a flagged edge can be expanded.
+
+### Additional examples from public PDFs
+
+Each example shows all four processing options. Decision repair appears as a separate row only when the app saved a repaired copy. The previews come from the app's saved output; the bundled source PDFs are unchanged:
+
+- National Center for Health Statistics, July 2024: [Walking for Leisure and Transportation Among Adults: United States, 2022](MultiModalDocumentProcessing/Docs/NCHS-Data-Brief-504-Walking.pdf) ([original PDF](https://www.cdc.gov/nchs/data/databriefs/db504.pdf), [public-domain record](https://stacks.cdc.gov/view/cdc/158783)).
+- U.S. Energy Information Administration, January 2020: [Annual Energy Outlook 2020 Infographics](MultiModalDocumentProcessing/Docs/EIA-Annual-Energy-Outlook-2020-Infographics.pdf) ([original PDF](https://www.eia.gov/outlooks/aeo/pdf/AEO2020%20Full%20Infographics.pdf), [reuse policy](https://www.eia.gov/about/copyrights_reuse.php)).
+
+#### NCHS page 1: Walking for leisure by demographic group (`figure-1.1.png`)
+
+| Saved output | Preview | What changed |
+| --- | --- | --- |
+| **1. Document Intelligence** | <img src="docs/figure-examples/nchs-figure-1.1-option-1.png" width="360" alt="Bar chart with footnote markers but no title or notes"> | Keeps the bars and superscripts but omits the title and the notes that explain the statistical comparisons. |
+| **2. Document Intelligence with custom padding and footnotes** | <img src="docs/figure-examples/nchs-figure-1.1-option-2.png" width="360" alt="Bar chart with the statistical notes restored and the first line of the title clipped"> | Includes the significance notes and survey source, but the first line of the title is still clipped. |
+| **3. Content Understanding** | <img src="docs/figure-examples/nchs-figure-1.1-option-3.png" width="360" alt="Demographic bar chart without its title or significance notes"> | Also keeps the bars and superscripts without the title or the notes below the chart. |
+| **4. Content Understanding with custom padding and footnotes** | <img src="docs/figure-examples/nchs-figure-1.1-option-4.png" width="360" alt="Demographic bar chart with the full title, significance notes, and survey source"> | Captures the full title, significance notes, and survey source in the initial crop. |
+| **Decision repair after option 2** | <img src="docs/figure-examples/nchs-figure-1.1-option-2-repair.png" width="360" alt="Bar chart with its full walking-for-leisure title and statistical notes"> | Restores the full title, including what was measured: walking for leisure in the preceding seven days. |
+
+#### NCHS page 2: Walking for leisure by income and education (`figure-2.1.png`)
+
+| Saved output | Preview | What changed |
+| --- | --- | --- |
+| **1. Document Intelligence** | <img src="docs/figure-examples/nchs-figure-2.1-option-1.png" width="360" alt="Income and education bars without the title or federal poverty level definition"> | Keeps the bars and category labels but omits the title and the definition of `FPL`. |
+| **2. Document Intelligence with custom padding and footnotes** | <img src="docs/figure-examples/nchs-figure-2.1-option-2.png" width="360" alt="Income and education bar chart with the title and footnotes"> | Includes the full title, the definition of `FPL`, and the significance notes for both trends. |
+| **3. Content Understanding** | <img src="docs/figure-examples/nchs-figure-2.1-option-3.png" width="360" alt="Bars labeled with FPL percentages without the caption or FPL definition"> | Shows income and education groups, but the reader cannot tell what `FPL` means from the image. |
+| **4. Content Understanding with custom padding and footnotes** | <img src="docs/figure-examples/nchs-figure-2.1-option-4.png" width="360" alt="Bar chart with its full title and the definition of federal poverty level below it"> | Keeps the title and footnotes, including the definition of `FPL` (federal poverty level) and the significance of the two trends. |
+
+#### EIA page 3: Natural gas trade (`figure-3.7.png`)
+
+| Saved output | Preview | What changed |
+| --- | --- | --- |
+| **1. Document Intelligence** | <img src="docs/figure-examples/eia-figure-3.7-option-1.png" width="360" alt="Natural gas trade chart with the export callout cut off at the top and right"> | Keeps the chart, but the top and right edges cut off the explanation for projected export growth. |
+| **2. Document Intelligence with custom padding and footnotes** | <img src="docs/figure-examples/eia-figure-3.7-option-2.png" width="360" alt="Natural gas trade chart with the right edge of the callout recovered but its opening missing"> | Recovers the right edge of the callout, including the explanation that export facilities deliver domestic production to global markets. Its opening is still missing. |
+| **3. Content Understanding** | <img src="docs/figure-examples/eia-figure-3.7-option-3.png" width="360" alt="Natural gas trade plot without the title or units and with only the end of the callout"> | Shows the plot and series labels but omits the title and units and leaves only the last line of the callout. |
+| **4. Content Understanding with custom padding and footnotes** | <img src="docs/figure-examples/eia-figure-3.7-option-4.png" width="360" alt="Natural gas trade plot with more of the callout but no title or units"> | Includes more of the callout, but not its opening or the chart title and units. |
+| **Decision repair after option 2** | <img src="docs/figure-examples/eia-figure-3.7-option-2-repair.png" width="360" alt="Natural gas trade chart with the opening about net exports visible at the top edge"> | Recovers enough of the opening to identify the callout as being about U.S. net exports, though the top of the first line remains clipped. |
+| **Decision repair after option 4** | <img src="docs/figure-examples/eia-figure-3.7-option-4-repair.png" width="360" alt="Natural gas trade plot with another partial line of the callout visible"> | Recovers part of another line about export facilities. The opening, chart title, and units remain outside the crop. |
+
+#### EIA page 4: Energy-related carbon dioxide emissions by sector (`figure-4.3.png`)
+
+| Saved output | Preview | What changed |
+| --- | --- | --- |
+| **1. Document Intelligence** | <img src="docs/figure-examples/eia-figure-4.3-option-1.png" width="360" alt="Stacked emissions bars without the title or units and with clipped sector labels"> | Omits the title and units and cuts off the ends of the transportation and electric power labels. |
+| **2. Document Intelligence with custom padding and footnotes** | <img src="docs/figure-examples/eia-figure-4.3-option-2.png" width="360" alt="Emissions chart with full sector labels and readable units but no title"> | Recovers the full sector labels and makes the units readable at the top. The title remains outside the crop. |
+| **3. Content Understanding** | <img src="docs/figure-examples/eia-figure-4.3-option-3.png" width="360" alt="Emissions plot without the title or units and with clipped sector labels"> | Keeps the stacked bars and the 2050 callout, but omits the title and units and clips the same right-hand labels. |
+| **4. Content Understanding with custom padding and footnotes** | <img src="docs/figure-examples/eia-figure-4.3-option-4.png" width="360" alt="Emissions chart with units and sector labels restored but the title clipped"> | Preserves the full sector labels and the unit, billion metric tons of carbon dioxide. The title is still clipped. |
+| **Decision repair after option 2** | <img src="docs/figure-examples/eia-figure-4.3-option-2-repair.png" width="360" alt="Document Intelligence emissions chart with the full end-use sector title restored"> | Restores the full title above the units and sector labels. |
+| **Decision repair after option 4** | <img src="docs/figure-examples/eia-figure-4.3-option-4-repair.png" width="360" alt="Emissions chart with the full end-use sector title, units, and labels"> | Restores the complete title, making it clear that the chart groups energy-related emissions by end-use sector. |
 
 ## Getting started
 
