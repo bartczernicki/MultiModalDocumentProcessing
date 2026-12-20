@@ -1,5 +1,15 @@
 # MultiModal Document Processing
 
+**Table of contents**
+
+- [Examples of improved Data Visualization Extraction](#examples-of-improved-data-visualization-extraction)
+- [Getting started](#getting-started)
+- [Menu options](#menu-options)
+- [Configuration](#configuration)
+- [How custom padding works](#how-custom-padding-works)
+- [Decision model workflow](#decision-model-workflow)
+- [Troubleshooting](#troubleshooting)
+
 Document segmentation patterns in services like Azure Document Intelligence / Content Understanding can detect charts, figures, and infographics in documents. Sometime the logic can return the segment without capturing the complete image and return a cropped image. If the crop cuts off a title, axis label, legend, or footnote, search systems can miss the right figure or retrieve it without the context needed to interpret it accurately.
 
 This .NET console app compares figure extraction with Azure Document Intelligence and Azure Content Understanding. It makes enhancements to the default processing by: 
